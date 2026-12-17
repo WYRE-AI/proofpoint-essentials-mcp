@@ -32,9 +32,15 @@ export function batchCreateResult(
     const hasError = (value: unknown): boolean =>
       value !== undefined && value !== null && value !== "" && value !== false &&
       !(Array.isArray(value) && value.length === 0);
+    // Proofpoint postUser 201 returns a User (required primary_email); postDomain returns a Domain (required name).
+    // Batch 207 success items often carry the created resource identity with no status/success flag.
+    const hasProofpointSuccessIdentity = (kind === "user"
+      ? [record.primary_email, record.email]
+      : [record.name]
+    ).some((value) => typeof value === "string" && value.trim() !== "");
     if (hasError(record.error) || hasError((record as { errors?: unknown }).errors) || record.success === false || codes.some((code) => code < 200 || code >= 300)) {
       outcome = "failed";
-    } else if (record.success === true || codes.length > 0) {
+    } else if (record.success === true || codes.length > 0 || hasProofpointSuccessIdentity) {
       outcome = "succeeded";
     } else {
       outcome = "unconfirmed";
@@ -96,6 +102,31 @@ export function requireString(args: Record<string, unknown>, key: string): strin
   const value = args[key];
   if (typeof value !== "string" || value.trim() === "") {
     throw new ToolInputError(`Argument "${key}" is required and must be a non-empty string.`);
+  }
+  return value;
+}
+
+/**
+ * A string that is safe to place in an upstream URL path. The SDK only applies
+ * encodeURIComponent, which leaves "." and ".." intact, and URL resolution then
+ * collapses them (an email of ".." would reach the org-level path).
+ */
+export function requirePathSegment(args: Record<string, unknown>, key: string): string {
+  const value = requireString(args, key);
+  if (/[\s/\\?#]|\p{Cc}/u.test(value) || value === "." || value === "..") {
+    throw new ToolInputError(
+      `Argument "${key}" must not contain whitespace, control characters, or any of / \\ ? #, and must not be "." or "..".`
+    );
+  }
+  return value;
+}
+
+/** A path segment that is also shaped like an email: "@" with text on each side. */
+export function requireEmailSegment(args: Record<string, unknown>, key: string): string {
+  const value = requirePathSegment(args, key);
+  const at = value.indexOf("@");
+  if (at < 1 || at === value.length - 1) {
+    throw new ToolInputError(`Argument "${key}" must be an email address with a local part, an at sign and a domain.`);
   }
   return value;
 }
