@@ -155,6 +155,11 @@ export async function startHttpTransport(): Promise<HttpServer> {
   const { s2sSecret, host } = resolveHttpListen();
   const isGatewayMode = process.env.AUTH_MODE === "gateway";
 
+  const corsConfig = process.env.CORS_ALLOWED_ORIGINS?.trim();
+  const allowedOrigins = corsConfig
+    ? new Set(corsConfig.split(",").map((entry) => entry.trim()))
+    : undefined;
+
   const mcpHandler = createMcpHandler(makeMcpServerFactory({ gatewayMode: isGatewayMode }), {
     legacy: "stateless",
     onerror: (error) => logger.error("MCP serving error", { error: sanitize(error.message) }),
@@ -164,8 +169,17 @@ export async function startHttpTransport(): Promise<HttpServer> {
   });
 
   const httpServer = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    // CORS for claude.ai custom connectors — set on every response, before routing.
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    // Apply CORS before routing so errors and preflights share the same policy.
+    if (allowedOrigins) {
+      const vary = res.getHeader("Vary")?.toString().split(",");
+      if (!vary?.some((field) => field.trim().toLowerCase() === "origin")) {
+        res.appendHeader("Vary", "Origin");
+      }
+      const origin = req.headers.origin;
+      if (origin && origin !== "*" && allowedOrigins.has(origin)) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+      }
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS, DELETE");
     res.setHeader("Access-Control-Allow-Headers", CORS_ALLOW_HEADERS);
     res.setHeader("Access-Control-Max-Age", "86400");
